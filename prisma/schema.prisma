@@ -1,0 +1,392 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// USER MANAGEMENT & AUTHENTICATION
+// ============================================
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  phone     String?
+  isActive  Boolean  @default(true)
+  isGlobalAdmin Boolean @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  companyAccess UserCompanyAccess[]
+  notifications Notification[]
+  createdPOs    PurchaseOrder[] @relation("CreatedBy")
+  approvedPOs   PurchaseOrder[] @relation("ApprovedBy")
+  inventoryMovements InventoryMovement[]
+  auditLogs     AuditLog[]
+
+  @@map("users")
+}
+
+model Company {
+  id        String   @id @default(uuid())
+  name      String
+  code      String   @unique
+  gstNumber String?
+  address   String?
+  city      String?
+  state     String?
+  pincode   String?
+  phone     String?
+  email     String?
+  logo      String?
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  userAccess    UserCompanyAccess[]
+  items         Item[]
+  vendors       Vendor[]
+  purchaseOrders PurchaseOrder[]
+  inventoryMovements InventoryMovement[]
+  notifications Notification[]
+  settings      CompanySettings?
+  auditLogs     AuditLog[]
+
+  @@map("companies")
+}
+
+model UserCompanyAccess {
+  id        String   @id @default(uuid())
+  userId    String
+  companyId String
+  roleId    String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  role    Role    @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, companyId])
+  @@map("user_company_access")
+}
+
+model Role {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  userAccess  UserCompanyAccess[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  module      String   // items, vendors, inventory, purchase_orders, reports, settings
+  action      String   // view, add, edit, delete, approve, export
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  roles RolePermission[]
+
+  @@unique([module, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String   @id @default(uuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  // Relations
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+// ============================================
+// ITEM MASTER
+// ============================================
+
+model Item {
+  id              String   @id @default(uuid())
+  companyId       String
+  itemCode        String
+  name            String
+  category        String   // Carton, Label, Sticker, Film, Brochure, Manual, Other
+  unitOfMeasure   String   // Nos, Kg, Roll, Box
+  minStockLevel   Float    @default(0)
+  currentStock    Float    @default(0)
+  notes           String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  company         Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendors         ItemVendor[]
+  purchaseOrderItems PurchaseOrderItem[]
+  inventoryMovements InventoryMovement[]
+
+  @@unique([companyId, itemCode])
+  @@map("items")
+}
+
+model Vendor {
+  id            String   @id @default(uuid())
+  companyId     String
+  name          String
+  gstNumber     String?
+  contactName   String?
+  contactNumber String?
+  email         String?
+  paymentTerms  String?
+  leadTimeDays  Int?
+  rating        Float?   @default(0)
+  address       String?
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  company       Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  items         ItemVendor[]
+  purchaseOrders PurchaseOrder[]
+  attachments   VendorAttachment[]
+
+  @@map("vendors")
+}
+
+model ItemVendor {
+  id         String   @id @default(uuid())
+  itemId     String
+  vendorId   String
+  lastRate   Float?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  item   Item   @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@unique([itemId, vendorId])
+  @@map("item_vendors")
+}
+
+model VendorAttachment {
+  id        String   @id @default(uuid())
+  vendorId  String
+  fileName  String
+  fileType  String   // rate_card, contract, artwork, other
+  filePath  String
+  fileSize  Int
+  createdAt DateTime @default(now())
+
+  // Relations
+  vendor Vendor @relation(fields: [vendorId], references: [id], onDelete: Cascade)
+
+  @@map("vendor_attachments")
+}
+
+// ============================================
+// INVENTORY MANAGEMENT
+// ============================================
+
+model InventoryMovement {
+  id              String   @id @default(uuid())
+  companyId       String
+  itemId          String
+  movementType    String   // STOCK_IN, STOCK_OUT, ADJUSTMENT
+  quantity        Float
+  unitCost        Float?
+  totalCost       Float?
+  referenceNumber String?  // GRN/Invoice Number
+  qcStatus        String?  // Pass, Fail, Partial
+  destination     String?  // For stock out
+  reason          String?  // For adjustments
+  approvedBy      String?
+  approvedAt      DateTime?
+  userId          String
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  item    Item    @relation(fields: [itemId], references: [id])
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@map("inventory_movements")
+}
+
+// ============================================
+// PURCHASE ORDERS
+// ============================================
+
+model PurchaseOrder {
+  id                  String   @id @default(uuid())
+  companyId           String
+  poNumber            String
+  vendorId            String
+  status              String   @default("ISSUED_TO_VENDOR") // ISSUED_TO_VENDOR, PARTIALLY_RECEIVED, COMPLETE, CLOSED
+  expectedDeliveryDate DateTime?
+  totalAmount         Float    @default(0)
+  gstAmount           Float    @default(0)
+  grandTotal          Float    @default(0)
+  notes               String?
+  createdById         String
+  approvedById        String?
+  approvedAt          DateTime?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  // Relations
+  company     Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  vendor      Vendor  @relation(fields: [vendorId], references: [id])
+  createdBy   User    @relation("CreatedBy", fields: [createdById], references: [id])
+  approvedBy  User?   @relation("ApprovedBy", fields: [approvedById], references: [id])
+  items       PurchaseOrderItem[]
+  timeline    PurchaseOrderTimeline[]
+  attachments PurchaseOrderAttachment[]
+
+  @@unique([companyId, poNumber])
+  @@map("purchase_orders")
+}
+
+model PurchaseOrderItem {
+  id              String  @id @default(uuid())
+  purchaseOrderId String
+  itemId          String
+  quantity        Float
+  rate            Float
+  gstPercent      Float   @default(0)
+  gstAmount       Float   @default(0)
+  totalAmount     Float
+  receivedQty     Float   @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  item          Item          @relation(fields: [itemId], references: [id])
+
+  @@map("purchase_order_items")
+}
+
+model PurchaseOrderTimeline {
+  id              String   @id @default(uuid())
+  purchaseOrderId String
+  status          String
+  notes           String?
+  createdAt       DateTime @default(now())
+
+  // Relations
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_timeline")
+}
+
+model PurchaseOrderAttachment {
+  id              String   @id @default(uuid())
+  purchaseOrderId String
+  fileName        String
+  filePath        String
+  fileSize        Int
+  createdAt       DateTime @default(now())
+
+  // Relations
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+
+  @@map("purchase_order_attachments")
+}
+
+// ============================================
+// NOTIFICATIONS
+// ============================================
+
+model Notification {
+  id        String   @id @default(uuid())
+  companyId String
+  userId    String
+  type      String   // LOW_STOCK, PO_APPROVAL, PO_OVERDUE, QC_FAILED, ADJUSTMENT
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  metadata  String?
+  createdAt DateTime @default(now())
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notifications")
+}
+
+// ============================================
+// SETTINGS
+// ============================================
+
+model CompanySettings {
+  id              String   @id @default(uuid())
+  companyId       String   @unique
+  poPrefix        String   @default("PO")
+  poNumberFormat  String   @default("###")
+  lowStockAlert       Boolean  @default(true)
+  autoReorder         Boolean  @default(false)
+  poTermsAndConditions String?
+  settings            String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@map("company_settings")
+}
+
+// ============================================
+// AUDIT LOG
+// ============================================
+
+model AuditLog {
+  id        String   @id @default(uuid())
+  companyId String
+  userId    String
+  action    String
+  module    String
+  recordId  String?
+  oldValue  String?
+  newValue  String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  // Relations
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+
+  @@map("audit_logs")
+}
